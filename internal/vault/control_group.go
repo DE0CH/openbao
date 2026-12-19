@@ -750,8 +750,7 @@ func (c *Core) handleControlGroupRequest(ctx context.Context, req *logical.Reque
 
 	info, _, err := c.buildControlGroupRequestInfo(ctx, accessor, wrappingToken)
 	if err != nil {
-		var badReq *logical.StatusBadRequest
-		if errors.As(err, &badReq) {
+		if _, ok := errors.AsType[*logical.StatusBadRequest](err); ok {
 			return nil, err
 		}
 		return logical.ErrorResponse(err.Error()), logical.ErrInvalidRequest

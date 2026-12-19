@@ -147,7 +147,9 @@ export default class VaultClusterApprovalsController extends Controller {
       if (approved) {
         this.flashMessages.success(`Approved control-group request ${accessor}.`);
       } else {
-        this.flashMessages.info(`Recorded your authorization for ${accessor} (additional approvals required).`);
+        this.flashMessages.info(
+          `Recorded your authorization for ${accessor} (additional approvals required).`
+        );
       }
       if (this.denyAccessor === accessor) {
         this.denyAccessor = null;
