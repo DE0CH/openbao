@@ -4316,6 +4316,82 @@ func (b *SystemBackend) wrappingPaths() []*framework.Path {
 			HelpSynopsis:    strings.TrimSpace(controlGroupRequestHelp),
 			HelpDescription: strings.TrimSpace(controlGroupRequestHelp),
 		},
+
+		{
+			Pattern: "control-group/deny$",
+
+			DisplayAttrs: &framework.DisplayAttributes{
+				OperationVerb: "deny",
+			},
+
+			Fields: map[string]*framework.FieldSchema{
+				"accessor": {
+					Type:        framework.TypeString,
+					Description: "Accessor of the control-group token to deny (request body)",
+				},
+				"reason": {
+					Type:        framework.TypeString,
+					Description: "Optional reason for denying the request",
+				},
+			},
+
+			Operations: map[logical.Operation]framework.OperationHandler{
+				logical.UpdateOperation: &framework.PathOperation{
+					Callback: b.Core.handleControlGroupDeny,
+					Responses: map[int][]framework.Response{
+						http.StatusOK: {{
+							Description: "OK",
+							Fields:      controlGroupDenyResponseSchema,
+							SchemaName:  "ControlGroupDenyResponse",
+						}},
+					},
+				},
+			},
+
+			HelpSynopsis:    strings.TrimSpace(controlGroupDenyHelp),
+			HelpDescription: strings.TrimSpace(controlGroupDenyHelp),
+		},
+
+		{
+			Pattern: "control-group/requests/?$",
+
+			DisplayAttrs: &framework.DisplayAttributes{
+				OperationVerb: "list",
+			},
+
+			Fields: map[string]*framework.FieldSchema{
+				"status": {
+					Type:        framework.TypeString,
+					Description: "Optional status filter: all (default), pending, approved, or denied",
+				},
+			},
+
+			Operations: map[logical.Operation]framework.OperationHandler{
+				logical.ReadOperation: &framework.PathOperation{
+					Callback: b.Core.handleControlGroupRequests,
+					Responses: map[int][]framework.Response{
+						http.StatusOK: {{
+							Description: "OK",
+							Fields:      controlGroupRequestsResponseSchema,
+							SchemaName:  "ControlGroupRequestsResponse",
+						}},
+					},
+				},
+				logical.ListOperation: &framework.PathOperation{
+					Callback: b.Core.handleControlGroupRequests,
+					Responses: map[int][]framework.Response{
+						http.StatusOK: {{
+							Description: "OK",
+							Fields:      controlGroupRequestsResponseSchema,
+							SchemaName:  "ControlGroupRequestsResponse",
+						}},
+					},
+				},
+			},
+
+			HelpSynopsis:    strings.TrimSpace(controlGroupRequestsHelp),
+			HelpDescription: strings.TrimSpace(controlGroupRequestsHelp),
+		},
 	}
 }
 

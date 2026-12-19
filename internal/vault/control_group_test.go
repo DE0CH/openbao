@@ -5,6 +5,7 @@ package vault
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -383,4 +384,284 @@ func TestControlGroup_validateControlGroup(t *testing.T) {
 	validates, err = c.validateControlGroup(ctx, te, logical.ReadOperation)
 	require.Nil(t, err)
 	require.False(t, validates)
+}
+
+func TestControlGroup_ExtractReason(t *testing.T) {
+	require.Equal(t, "", extractControlGroupReason(nil))
+	require.Equal(t, "Run monthly audit", extractControlGroupReason(map[string][]string{
+		"X-Bao-Control-Group-Reason": {"  Run monthly audit  "},
+	}))
+	require.Equal(t, "Legacy header", extractControlGroupReason(map[string][]string{
+		"x-vault-control-group-reason": {"Legacy header"},
+	}))
+	// X-Bao takes precedence over X-Vault
+	require.Equal(t, "Preferred", extractControlGroupReason(map[string][]string{
+		"X-Bao-Control-Group-Reason":   {"Preferred"},
+		"X-Vault-Control-Group-Reason": {"Fallback"},
+	}))
+	// Long UTF-8 reason is truncated safely to controlGroupMaxReasonLen runes
+	longReason := strings.Repeat("é", controlGroupMaxReasonLen+25)
+	got := extractControlGroupReason(map[string][]string{
+		"X-Bao-Control-Group-Reason": {longReason},
+	})
+	require.Equal(t, controlGroupMaxReasonLen, len([]rune(got)))
+}
+
+func setupControlGroupInboxFixture(t *testing.T) (c *Core, ctx context.Context, juniorTok, seniorTok, outsiderTok string) {
+	t.Helper()
+	var rootTok string
+	c, _, rootTok = TestCoreUnsealed(t)
+	ctx = namespace.RootContext(context.Background())
+
+	// Seed a protected secret at secret/sensitive/demo (kv v1 mounted at secret/ by default in TestCoreUnsealed)
+	writeReq := logical.TestRequest(t, logical.UpdateOperation, "secret/sensitive/demo")
+	writeReq.ClientToken = rootTok
+	writeReq.Data = map[string]any{"pin": "4242"}
+	_, err := c.HandleRequest(ctx, writeReq)
+	require.NoError(t, err)
+
+	// Policies: junior-agent gated by control_group; approver-only has ONLY sys/control-group/* (zero sudo/auth/token/*)
+	juniorPol, err := policy.ParseACLPolicy(namespace.RootNamespace, `
+path "secret/sensitive/*" {
+  capabilities = ["read"]
+  control_group {
+    ttl = "30m"
+    factor "senior-approval" {
+      identity {
+        group_names = ["senior-approvers"]
+        approvals   = 1
+      }
+    }
+  }
+}
+path "sys/control-group/request" {
+  capabilities = ["update"]
+}
+`)
+	require.NoError(t, err)
+	juniorPol.Name = "junior-agent"
+	require.NoError(t, c.policyStore.SetPolicy(ctx, juniorPol, nil))
+
+	approverPol, err := policy.ParseACLPolicy(namespace.RootNamespace, `
+path "sys/control-group/requests" {
+  capabilities = ["read", "list"]
+}
+path "sys/control-group/request" {
+  capabilities = ["update"]
+}
+path "sys/control-group/authorize" {
+  capabilities = ["update"]
+}
+path "sys/control-group/deny" {
+  capabilities = ["update"]
+}
+`)
+	require.NoError(t, err)
+	approverPol.Name = "approver-only"
+	require.NoError(t, c.policyStore.SetPolicy(ctx, approverPol, nil))
+
+	is := c.identityStore
+	txn := is.Txn(ctx, true)
+	for _, ent := range []*identity.Entity{
+		{ID: "junior-ent", Name: "junior-box", NamespaceID: namespace.RootNamespaceID, BucketKey: is.EntityPacker(ctx).BucketKey("junior-ent")},
+		{ID: "senior-ent", Name: "deyao", NamespaceID: namespace.RootNamespaceID, BucketKey: is.EntityPacker(ctx).BucketKey("senior-ent")},
+		{ID: "outsider-ent", Name: "outsider", NamespaceID: namespace.RootNamespaceID, BucketKey: is.EntityPacker(ctx).BucketKey("outsider-ent")},
+	} {
+		require.NoError(t, is.MemDBUpsertEntityInTxn(txn, ent))
+	}
+	require.NoError(t, is.MemDBUpsertGroupInTxn(txn, &identity.Group{
+		ID:              "senior-approvers-id",
+		Name:            "senior-approvers",
+		NamespaceID:     namespace.RootNamespaceID,
+		MemberEntityIDs: []string{"senior-ent"},
+		BucketKey:       is.GroupPacker(ctx).BucketKey("senior-approvers-id"),
+	}))
+	txn.Commit()
+
+	juniorTE := &logical.TokenEntry{
+		ID:          "junior-tok",
+		DisplayName: "approle-junior",
+		EntityID:    "junior-ent",
+		Policies:    []string{"default", "junior-agent"},
+		TTL:         time.Hour,
+		NamespaceID: namespace.RootNamespaceID,
+	}
+	testMakeTokenDirectly(t, ctx, c.tokenStore, juniorTE)
+
+	seniorTE := &logical.TokenEntry{
+		ID:          "senior-tok",
+		DisplayName: "oidc-deyao",
+		EntityID:    "senior-ent",
+		Policies:    []string{"default", "approver-only"},
+		TTL:         time.Hour,
+		NamespaceID: namespace.RootNamespaceID,
+	}
+	testMakeTokenDirectly(t, ctx, c.tokenStore, seniorTE)
+
+	outsiderTE := &logical.TokenEntry{
+		ID:          "outsider-tok",
+		DisplayName: "oidc-outsider",
+		EntityID:    "outsider-ent",
+		Policies:    []string{"default", "approver-only"},
+		TTL:         time.Hour,
+		NamespaceID: namespace.RootNamespaceID,
+	}
+	testMakeTokenDirectly(t, ctx, c.tokenStore, outsiderTE)
+
+	return c, ctx, juniorTE.ID, seniorTE.ID, outsiderTE.ID
+}
+
+func TestControlGroup_InboxListApproveUnwrap(t *testing.T) {
+	c, ctx, juniorTok, seniorTok, outsiderTok := setupControlGroupInboxFixture(t)
+
+	// 1. Junior requests protected secret with reason header -> wrapped automatically
+	secReq := logical.TestRequest(t, logical.ReadOperation, "secret/sensitive/demo")
+	secReq.ClientToken = juniorTok
+	secReq.Headers = map[string][]string{
+		controlGroupReasonHeader: {"Run monthly audit"},
+	}
+	resp, err := c.HandleRequest(ctx, secReq)
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	require.NotNil(t, resp.WrapInfo)
+	require.Empty(t, resp.Data)
+	accessor := resp.WrapInfo.Accessor
+	wrapTok := resp.WrapInfo.Token
+	require.NotEmpty(t, accessor)
+	require.NotEmpty(t, wrapTok)
+
+	// 2. Outsider cannot see the pending request (group-scoped inbox)
+	outList := logical.TestRequest(t, logical.ReadOperation, "sys/control-group/requests")
+	outList.ClientToken = outsiderTok
+	resp, err = c.HandleRequest(ctx, outList)
+	require.NoError(t, err)
+	require.Empty(t, resp.Data["keys"])
+	require.Empty(t, resp.Data["requests"])
+
+	// 3. Senior sees the pending request via GET (and LIST) with zero auth/token/* permissions
+	for _, op := range []logical.Operation{logical.ReadOperation, logical.ListOperation} {
+		listReq := logical.TestRequest(t, op, "sys/control-group/requests")
+		listReq.ClientToken = seniorTok
+		resp, err = c.HandleRequest(ctx, listReq)
+		require.NoError(t, err)
+		require.Equal(t, []string{accessor}, resp.Data["keys"])
+		reqs := resp.Data["requests"].([]map[string]any)
+		require.Len(t, reqs, 1)
+		require.Equal(t, accessor, reqs[0]["accessor"])
+		require.Equal(t, "pending", reqs[0]["status"])
+		require.Equal(t, false, reqs[0]["approved"])
+		require.Equal(t, false, reqs[0]["denied"])
+		require.Equal(t, "secret/sensitive/demo", reqs[0]["request_path"])
+		require.Equal(t, "Run monthly audit", reqs[0]["reason"])
+	}
+
+	// 4. Senior approves the request
+	authReq := logical.TestRequest(t, logical.UpdateOperation, "sys/control-group/authorize")
+	authReq.ClientToken = seniorTok
+	authReq.Data = map[string]any{"accessor": accessor}
+	resp, err = c.HandleRequest(ctx, authReq)
+	require.NoError(t, err)
+	require.Equal(t, true, resp.Data["approved"])
+
+	// Status filter reflects approved state
+	pendReq := logical.TestRequest(t, logical.ReadOperation, "sys/control-group/requests")
+	pendReq.ClientToken = seniorTok
+	pendReq.Data = map[string]any{"status": "pending"}
+	resp, err = c.HandleRequest(ctx, pendReq)
+	require.NoError(t, err)
+	require.Empty(t, resp.Data["keys"])
+
+	// 5. Junior unwraps once -> gets secret
+	unwrapReq := logical.TestRequest(t, logical.UpdateOperation, "sys/wrapping/unwrap")
+	unwrapReq.ClientToken = wrapTok
+	resp, err = c.HandleRequest(ctx, unwrapReq)
+	require.NoError(t, err)
+	require.Equal(t, "4242", resp.Data["pin"])
+
+	// 6. After unwrap, index entry is cleaned up automatically
+	afterList := logical.TestRequest(t, logical.ReadOperation, "sys/control-group/requests")
+	afterList.ClientToken = seniorTok
+	resp, err = c.HandleRequest(ctx, afterList)
+	require.NoError(t, err)
+	require.Empty(t, resp.Data["keys"])
+}
+
+func TestControlGroup_DenyWorkflow(t *testing.T) {
+	c, ctx, juniorTok, seniorTok, outsiderTok := setupControlGroupInboxFixture(t)
+
+	// 1. Junior requests protected secret
+	secReq := logical.TestRequest(t, logical.ReadOperation, "secret/sensitive/demo")
+	secReq.ClientToken = juniorTok
+	secReq.Headers = map[string][]string{
+		controlGroupReasonHeader: {"Suspicious bulk export"},
+	}
+	resp, err := c.HandleRequest(ctx, secReq)
+	require.NoError(t, err)
+	require.NotNil(t, resp.WrapInfo)
+	accessor := resp.WrapInfo.Accessor
+	wrapTok := resp.WrapInfo.Token
+
+	// 2. Outsider cannot deny
+	outDeny := logical.TestRequest(t, logical.UpdateOperation, "sys/control-group/deny")
+	outDeny.ClientToken = outsiderTok
+	outDeny.Data = map[string]any{"accessor": accessor, "reason": "nope"}
+	_, err = c.HandleRequest(ctx, outDeny)
+	require.ErrorIs(t, err, logical.ErrPermissionDenied)
+
+	// 3. Senior explicitly denies with a reason
+	denyReq := logical.TestRequest(t, logical.UpdateOperation, "sys/control-group/deny")
+	denyReq.ClientToken = seniorTok
+	denyReq.Data = map[string]any{"accessor": accessor, "reason": "Not approved for bulk export"}
+	resp, err = c.HandleRequest(ctx, denyReq)
+	require.NoError(t, err)
+	require.Equal(t, false, resp.Data["approved"])
+	require.Equal(t, true, resp.Data["denied"])
+	denial := resp.Data["denial"].(map[string]any)
+	require.Equal(t, "Not approved for bulk export", denial["reason"])
+	require.Equal(t, "oidc-deyao", denial["entity_name"])
+
+	// 4. Subsequent authorize or second deny is rejected
+	authReq := logical.TestRequest(t, logical.UpdateOperation, "sys/control-group/authorize")
+	authReq.ClientToken = seniorTok
+	authReq.Data = map[string]any{"accessor": accessor}
+	_, err = c.HandleRequest(ctx, authReq)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "denied")
+
+	_, err = c.HandleRequest(ctx, denyReq)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "already been denied")
+
+	// 5. Junior polling sys/control-group/request immediately sees denied=true + reason
+	pollReq := logical.TestRequest(t, logical.UpdateOperation, "sys/control-group/request")
+	pollReq.ClientToken = juniorTok
+	pollReq.Data = map[string]any{"accessor": accessor}
+	resp, err = c.HandleRequest(ctx, pollReq)
+	require.NoError(t, err)
+	require.Equal(t, false, resp.Data["approved"])
+	require.Equal(t, true, resp.Data["denied"])
+	require.Equal(t, "denied", resp.Data["status"])
+	require.Equal(t, "secret/sensitive/demo", resp.Data["request_path"])
+	require.Equal(t, "Suspicious bulk export", resp.Data["reason"])
+
+	// 6. Unwrap fails immediately with permission denied
+	unwrapReq := logical.TestRequest(t, logical.UpdateOperation, "sys/wrapping/unwrap")
+	unwrapReq.ClientToken = wrapTok
+	_, err = c.HandleRequest(ctx, unwrapReq)
+	require.ErrorIs(t, err, logical.ErrPermissionDenied)
+
+	// 7. Inbox status filter reflects denied vs pending
+	pendReq := logical.TestRequest(t, logical.ReadOperation, "sys/control-group/requests")
+	pendReq.ClientToken = seniorTok
+	pendReq.Data = map[string]any{"status": "pending"}
+	resp, err = c.HandleRequest(ctx, pendReq)
+	require.NoError(t, err)
+	require.Empty(t, resp.Data["keys"])
+
+	deniedList := logical.TestRequest(t, logical.ReadOperation, "sys/control-group/requests")
+	deniedList.ClientToken = seniorTok
+	deniedList.Data = map[string]any{"status": "denied"}
+	resp, err = c.HandleRequest(ctx, deniedList)
+	require.NoError(t, err)
+	require.Equal(t, []string{accessor}, resp.Data["keys"])
 }

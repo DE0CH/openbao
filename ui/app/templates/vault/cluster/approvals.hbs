@@ -1,0 +1,198 @@
+<PageHeader as |p|>
+  <p.levelLeft>
+    <h1 class="title is-3" data-test-approvals-title>
+      Approvals
+    </h1>
+  </p.levelLeft>
+  <p.levelRight>
+    <button
+      type="button"
+      class={{concat "button is-secondary" (if this.isLoading " is-loading")}}
+      disabled={{this.isLoading}}
+      data-test-approvals-refresh
+      {{on "click" this.loadRequests}}
+    >
+      Refresh
+    </button>
+  </p.levelRight>
+</PageHeader>
+
+<div class="tabs-container box is-bottomless is-marginless is-fullwidth is-paddingless">
+  <nav class="tabs" aria-label="Approval status filter">
+    <ul>
+      <li class={{if this.isPendingFilter "is-active"}}>
+        <button
+          type="button"
+          class="link button is-ghost"
+          data-test-approvals-tab-pending
+          {{on "click" (fn this.setStatusFilter "pending")}}
+        >
+          Pending ({{this.pendingCount}})
+        </button>
+      </li>
+      <li class={{if this.isAllFilter "is-active"}}>
+        <button
+          type="button"
+          class="link button is-ghost"
+          data-test-approvals-tab-all
+          {{on "click" (fn this.setStatusFilter "all")}}
+        >
+          All Active ({{this.totalCount}})
+        </button>
+      </li>
+    </ul>
+  </nav>
+</div>
+
+{{#if this.error}}
+  <div class="box is-fullwidth is-marginless">
+    <AlertBanner @type="danger" @message={{this.error}} data-test-approvals-error />
+  </div>
+{{/if}}
+
+{{#if this.visibleRequests.length}}
+  <div class="box is-sideless is-fullwidth is-marginless">
+    {{#each this.visibleRequests as |req|}}
+      <div class="box" data-test-approval-card={{req.accessor}}>
+        <div class="level is-mobile">
+          <div class="level-left">
+            <div class="level-item">
+              <span class="tag is-info is-light">{{req.operationUpper}}</span>
+            </div>
+            <div class="level-item">
+              <strong><code>{{req.request_path}}</code></strong>
+            </div>
+          </div>
+          <div class="level-right">
+            <div class="level-item">
+              {{#if req.isPending}}
+                <span class="tag is-warning">Pending</span>
+              {{else if req.isApproved}}
+                <span class="tag is-success">Approved (awaiting unwrap)</span>
+              {{else}}
+                <span class="tag is-danger">Denied</span>
+              {{/if}}
+            </div>
+          </div>
+        </div>
+
+        <div class="columns is-multiline">
+          <div class="column is-4">
+            <p class="is-size-7 has-text-grey">Requester</p>
+            <p><strong>{{req.requesterLabel}}</strong></p>
+          </div>
+          <div class="column is-4">
+            <p class="is-size-7 has-text-grey">Accessor</p>
+            <p><code>{{req.accessor}}</code></p>
+          </div>
+          <div class="column is-4">
+            <p class="is-size-7 has-text-grey">Expires in</p>
+            <p>{{req.ttlDisplay}}</p>
+          </div>
+        </div>
+
+        {{#if req.reason}}
+          <div class="notification is-light">
+            <p class="is-size-7 has-text-grey">Requester note (untrusted)</p>
+            <p>{{req.reason}}</p>
+          </div>
+        {{/if}}
+
+        {{#if req.approverNames}}
+          <p class="is-size-7 has-text-grey">
+            Authorized by:
+            <strong>{{req.approverNames}}</strong>
+          </p>
+        {{/if}}
+
+        {{#if req.isDenied}}
+          <p class="is-size-7 has-text-danger">
+            Denied by
+            <strong>{{req.denial.entity_name}}</strong>
+            {{#if req.denial.reason}}
+              —
+              {{req.denial.reason}}
+            {{/if}}
+          </p>
+        {{/if}}
+
+        {{#if req.canDeny}}
+          <div class="field is-grouped">
+            {{#if req.isPending}}
+              <div class="control">
+                <button
+                  type="button"
+                  class={{concat "button is-primary" (if req.isBusy " is-loading")}}
+                  disabled={{req.isBusy}}
+                  data-test-approve-button={{req.accessor}}
+                  {{on "click" (fn this.approveRequest req.accessor)}}
+                >
+                  Approve
+                </button>
+              </div>
+            {{/if}}
+            {{#if req.isDenying}}
+              <div class="control is-expanded">
+                <input
+                  type="text"
+                  class="input"
+                  placeholder="Optional denial reason"
+                  value={{this.denyReason}}
+                  disabled={{req.isBusy}}
+                  data-test-deny-reason-input={{req.accessor}}
+                  {{on "input" this.updateDenyReason}}
+                />
+              </div>
+              <div class="control">
+                <button
+                  type="button"
+                  class={{concat "button is-danger" (if req.isBusy " is-loading")}}
+                  disabled={{req.isBusy}}
+                  data-test-confirm-deny-button={{req.accessor}}
+                  {{on "click" (fn this.confirmDeny req.accessor)}}
+                >
+                  Confirm Deny
+                </button>
+              </div>
+              <div class="control">
+                <button
+                  type="button"
+                  class="button"
+                  disabled={{req.isBusy}}
+                  {{on "click" this.cancelDeny}}
+                >
+                  Cancel
+                </button>
+              </div>
+            {{else}}
+              <div class="control">
+                <button
+                  type="button"
+                  class="button is-danger is-outlined"
+                  disabled={{req.isBusy}}
+                  data-test-deny-button={{req.accessor}}
+                  {{on "click" (fn this.openDeny req.accessor)}}
+                >
+                  {{#if req.isPending}}
+                    Deny
+                  {{else}}
+                    Revoke / Deny
+                  {{/if}}
+                </button>
+              </div>
+            {{/if}}
+          </div>
+        {{/if}}
+      </div>
+    {{/each}}
+  </div>
+{{else if this.isLoading}}
+  <div class="box is-sideless is-fullwidth is-marginless">
+    <p class="has-text-grey">Loading control-group requests...</p>
+  </div>
+{{else}}
+  <EmptyState
+    @title={{if this.isPendingFilter "No pending approval requests" "No active control-group requests"}}
+    @message="Control-group elevation requests that require your approval will appear here automatically."
+  />
+{{/if}}

@@ -43,6 +43,7 @@ Router.map(function () {
         });
       });
       this.route('unseal');
+      this.route('approvals');
       this.route('tools', function () {
         this.route('tool', { path: '/:selected_action' });
       });

@@ -1,0 +1,116 @@
+name: Build Fork (Control Group Inbox)
+
+on:
+  pull_request:
+    branches:
+      - release/v2.7.4
+      - main
+  push:
+    branches:
+      - release/v2.7.4
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test-go:
+    name: Go control-group tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache: true
+
+      - name: Run control-group and token-store tests
+        run: |
+          go test -v -race ./internal/vault -run "TestControlGroup|TestTokenStore_HandleRequest_ApproveAccessor"
+
+  build-ui-and-binary:
+    name: Lint UI, build static assets & bao binary
+    runs-on: ubuntu-latest
+    needs: [test-go]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install UI dependencies
+        working-directory: ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint UI (JS + HBS)
+        working-directory: ui
+        run: |
+          pnpm run lint:js:quiet
+          pnpm run lint:hbs:quiet
+
+      - name: Build Ember UI production assets
+        working-directory: ui
+        run: pnpm run build
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache: true
+
+      - name: Build OpenBao linux/amd64 binary with UI
+        run: |
+          mkdir -p bin/amd64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -tags ui \
+            -trimpath \
+            -o bin/amd64/bao \
+            .
+          ./bin/amd64/bao version
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute lowercase image name
+        id: meta
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-12)
+          echo "image=ghcr.io/${OWNER}/openbao" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build container image (push only on release branch / dispatch)
+        id: docker
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: default
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:v2.7.4-approvals
+            ${{ steps.meta.outputs.image }}:v2.7.4-approvals-${{ steps.meta.outputs.short_sha }}
+
+      - name: Print published digest
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "Published image: ${{ steps.meta.outputs.image }}:v2.7.4-approvals@${{ steps.docker.outputs.digest }}"

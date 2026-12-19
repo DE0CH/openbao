@@ -964,6 +964,11 @@ func (c *Core) handleCancelableRequest(ctx context.Context, req *logical.Request
 				if tokenEntry == nil {
 					return nil, errors.New("cannot find token entry")
 				}
+				if denial, err := c.getDenialFromTokenEntry(tokenEntry); err != nil {
+					return nil, err
+				} else if denial != nil {
+					return logical.ErrorResponse("control group request was denied"), logical.ErrPermissionDenied
+				}
 				deferredReq, err := c.getRequestFromTokenEntry(ctx, tokenEntry)
 				if err != nil && err != ErrDeferredRequestNotFound {
 					return nil, err
@@ -995,6 +1000,9 @@ func (c *Core) handleCancelableRequest(ctx context.Context, req *logical.Request
 						}
 						defer func() {
 							nsActiveCtx := namespace.ContextWithNamespace(c.activeContext.Load(), deferredReqNS)
+							if err := c.deleteControlGroupIndex(nsActiveCtx, deferredReqNS, tokenEntry.Accessor); err != nil {
+								c.logger.Warn("error removing unwrapped control group index entry", "error", err)
+							}
 							leaseID, err := c.expiration.CreateOrFetchRevocationLeaseByToken(nsActiveCtx, tokenEntry)
 							if err == nil {
 								err = c.expiration.LazyRevoke(nsActiveCtx, leaseID)
@@ -1216,6 +1224,11 @@ func (c *Core) handleCancelableRequest(ctx context.Context, req *logical.Request
 				return resp, err
 			}
 			extraData["control_group"] = string(cgJson)
+			extraData[controlGroupMetaOperationKey] = string(req.Operation)
+			extraData[controlGroupMetaPathKey] = req.Path
+			if reason := extractControlGroupReason(req.Headers); reason != "" {
+				extraData[controlGroupMetaReasonKey] = reason
+			}
 		}
 
 		cubbyResp, cubbyErr := c.wrapInCubbyhole(ctx, req, resp, auth, extraData)
@@ -1227,6 +1240,13 @@ func (c *Core) handleCancelableRequest(ctx context.Context, req *logical.Request
 			resp = cubbyResp
 			err = cubbyErr
 		} else {
+			if auth.PolicyResults != nil && auth.PolicyResults.ControlGroup != nil && resp.WrapInfo != nil && resp.WrapInfo.Accessor != "" {
+				if idxNS, nsErr := namespace.FromContext(ctx); nsErr == nil {
+					if idxErr := c.putControlGroupIndex(ctx, idxNS, resp.WrapInfo.Accessor); idxErr != nil {
+						c.logger.Warn("failed to index control group request", "error", idxErr)
+					}
+				}
+			}
 			wrappingResp := &logical.Response{
 				WrapInfo: resp.WrapInfo,
 				Warnings: resp.Warnings,
