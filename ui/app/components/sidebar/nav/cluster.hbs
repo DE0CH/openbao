@@ -26,6 +26,12 @@
       data-test-sidebar-nav-link="Policies"
     />
   {{/if}}
+  <Nav.Link
+    @route="vault.cluster.approvals"
+    @model={{this.cluster.name}}
+    @text="Approvals"
+    data-test-sidebar-nav-link="Approvals"
+  />
   {{#if (has-permission "tools")}}
     <Nav.Link
       @route="vault.cluster.tools.tool"
