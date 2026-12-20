@@ -72,13 +72,25 @@ jobs:
 
       - name: Build OpenBao linux/amd64 binary with UI
         run: |
-          mkdir -p bin/amd64
+          mkdir -p bin/amd64/plugins
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
             -tags ui \
             -trimpath \
             -o bin/amd64/bao \
             .
           ./bin/amd64/bao version
+
+      - name: Bundle verified openbao-plugin-kms-aws v0.1.1
+        run: |
+          tmp=$(mktemp -d)
+          curl -fsSL \
+            "https://github.com/openbao/openbao-plugins/releases/download/kms-aws-v0.1.1/openbao-plugin-kms-aws_linux_amd64_v1.tar.gz" \
+            -o "$tmp/kms-aws.tar.gz"
+          echo "f00ebed7fa1cbec080e0fed908e167125bc14b266df7e4af845f82aa4650ed4e  $tmp/kms-aws.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/kms-aws.tar.gz" -C "$tmp" openbao-plugin-kms-aws_linux_amd64_v1
+          echo "0dffe0a159a5bdbeb147a892595fe517de858f48a99a64f33fabc775af0eec76  $tmp/openbao-plugin-kms-aws_linux_amd64_v1" | sha256sum -c -
+          install -m 0555 "$tmp/openbao-plugin-kms-aws_linux_amd64_v1" bin/amd64/plugins/openbao-plugin-kms-aws
+          rm -rf "$tmp"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

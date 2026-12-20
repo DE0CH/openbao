@@ -16,6 +16,7 @@
 FROM scratch AS bin
 ARG TARGETARCH
 COPY --chmod=555 bin/${TARGETARCH}/bao /usr/bin/bao
+COPY --chmod=555 bin/${TARGETARCH}/plugins/ /openbao/plugins/
 
 # This is {docker.io,quay.io,ghcr.io}/openbao/openbao.
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS default
