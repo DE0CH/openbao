@@ -111,8 +111,7 @@ function formatCloudflareScope(reqPath, reqData) {
   const zones = formatStringList(data.zones);
   const buckets = formatStringList(data.buckets);
   const allZones = data.all_zones === true || data.all_zones === 'true';
-  const ttl =
-    data.ttl !== undefined && data.ttl !== null && data.ttl !== '' ? String(data.ttl).trim() : null;
+  const ttl = data.ttl !== undefined && data.ttl !== null && data.ttl !== '' ? String(data.ttl).trim() : null;
   return {
     isPresetPath,
     permissions,
