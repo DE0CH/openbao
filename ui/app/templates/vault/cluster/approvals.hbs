@@ -130,6 +130,47 @@
           </div>
         {{/if}}
 
+        {{#if req.cloudflareScope}}
+          <div class="notification is-info is-light" data-test-approval-cloudflare-scope={{req.accessor}}>
+            <p class="is-size-7 has-text-weight-semibold">Verified Cloudflare token scope</p>
+            {{#if req.cloudflareScope.isPresetPath}}
+              <p class="is-size-7">Uses server-side preset in path.</p>
+            {{else}}
+              <p class="is-size-7">
+                <strong>Permissions:</strong>
+                {{#if req.cloudflareScope.permissions}}
+                  <code>{{req.cloudflareScope.permissions}}</code>
+                {{else}}
+                  <span class="tag is-danger is-light">Missing permissions</span>
+                {{/if}}
+              </p>
+              {{#if req.cloudflareScope.allZones}}
+                <p class="is-size-7">
+                  <strong>Zones:</strong>
+                  <span class="tag is-danger is-light">ALL zones in account</span>
+                </p>
+              {{else if req.cloudflareScope.zones}}
+                <p class="is-size-7">
+                  <strong>Zones:</strong>
+                  <code>{{req.cloudflareScope.zones}}</code>
+                </p>
+              {{/if}}
+              {{#if req.cloudflareScope.buckets}}
+                <p class="is-size-7">
+                  <strong>R2 Buckets:</strong>
+                  <code>{{req.cloudflareScope.buckets}}</code>
+                </p>
+              {{/if}}
+              {{#if req.cloudflareScope.ttl}}
+                <p class="is-size-7">
+                  <strong>TTL:</strong>
+                  <code>{{req.cloudflareScope.ttl}}</code>
+                </p>
+              {{/if}}
+            {{/if}}
+          </div>
+        {{/if}}
+
         {{#if req.reason}}
           <div class="notification is-light">
             <p class="is-size-7 has-text-grey">Requester note (untrusted)</p>
