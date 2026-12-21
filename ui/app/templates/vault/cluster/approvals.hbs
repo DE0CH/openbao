@@ -62,6 +62,11 @@
             <div class="level-item">
               <strong><code>{{req.request_path}}</code></strong>
             </div>
+            {{#if req.isEmergencyGithub}}
+              <div class="level-item">
+                <span class="tag is-danger">EMERGENCY MAIN BYPASS</span>
+              </div>
+            {{/if}}
           </div>
           <div class="level-right">
             <div class="level-item">
@@ -90,6 +95,40 @@
             <p>{{req.ttlDisplay}}</p>
           </div>
         </div>
+
+        {{#if req.githubScope}}
+          <div class="notification is-info is-light" data-test-approval-github-scope={{req.accessor}}>
+            <p class="is-size-7 has-text-weight-semibold">Verified GitHub token scope</p>
+            {{#if req.githubScope.isPresetPath}}
+              <p class="is-size-7">Uses server-side permission set in path.</p>
+            {{else}}
+              <p class="is-size-7">
+                <strong>Repositories:</strong>
+                {{#if req.githubScope.repositories}}
+                  <code>{{req.githubScope.repositories}}</code>
+                {{else if req.githubScope.repositoryIds}}
+                  <code>ids: {{req.githubScope.repositoryIds}}</code>
+                {{else}}
+                  <span class="tag is-danger is-light">ALL repositories on installation</span>
+                {{/if}}
+              </p>
+              <p class="is-size-7">
+                <strong>Permissions:</strong>
+                {{#if req.githubScope.permissions}}
+                  <code>{{req.githubScope.permissions}}</code>
+                {{else}}
+                  <span class="tag is-warning is-light">ALL App permissions</span>
+                {{/if}}
+              </p>
+              {{#if req.githubScope.installation}}
+                <p class="is-size-7">
+                  <strong>Installation:</strong>
+                  <code>{{req.githubScope.installation}}</code>
+                </p>
+              {{/if}}
+            {{/if}}
+          </div>
+        {{/if}}
 
         {{#if req.reason}}
           <div class="notification is-light">
