@@ -101,6 +101,28 @@ function formatGithubScope(reqPath, reqData) {
   };
 }
 
+function formatCloudflareScope(reqPath, reqData) {
+  if (!reqPath || !/^cloudflare[\w-]*\/token(\/|$)/.test(reqPath)) {
+    return null;
+  }
+  const data = reqData && typeof reqData === 'object' ? reqData : {};
+  const isPresetPath = /^cloudflare[\w-]*\/token\/[^/]+/.test(reqPath);
+  const permissions = formatStringList(data.permissions);
+  const zones = formatStringList(data.zones);
+  const buckets = formatStringList(data.buckets);
+  const allZones = data.all_zones === true || data.all_zones === 'true';
+  const ttl =
+    data.ttl !== undefined && data.ttl !== null && data.ttl !== '' ? String(data.ttl).trim() : null;
+  return {
+    isPresetPath,
+    permissions,
+    zones,
+    allZones,
+    buckets,
+    ttl,
+  };
+}
+
 function extractErrorMessage(err, fallback) {
   if (err && err.errors && err.errors.length > 0) {
     return err.errors.join('; ');
@@ -151,6 +173,7 @@ export default class VaultClusterApprovalsController extends Controller {
       const status = req.status || 'pending';
       const reqPath = req.request_path || '';
       const githubScope = formatGithubScope(reqPath, req.request_data);
+      const cloudflareScope = formatCloudflareScope(reqPath, req.request_data);
       const isEmergencyGithub = reqPath.startsWith('github-emergency/');
       return {
         ...req,
@@ -159,6 +182,7 @@ export default class VaultClusterApprovalsController extends Controller {
         ttlDisplay: formatTtl(req.ttl),
         approverNames,
         githubScope,
+        cloudflareScope,
         isEmergencyGithub,
         isPending: status === 'pending',
         isApproved: status === 'approved',

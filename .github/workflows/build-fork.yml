@@ -28,9 +28,10 @@ jobs:
           go-version-file: .go-version
           cache: true
 
-      - name: Run control-group and token-store tests
+      - name: Run control-group, token-store, and Cloudflare plugin tests
         run: |
           go test -v -race ./internal/vault -run "TestControlGroup|TestTokenStore_HandleRequest_ApproveAccessor"
+          go test -v -race ./plugins/cloudflare/...
 
   build-ui-and-binary:
     name: Lint UI, build static assets & bao binary
@@ -79,6 +80,16 @@ jobs:
             -o bin/amd64/bao \
             .
           ./bin/amd64/bao version
+
+      - name: Build bundled openbao-plugin-secrets-cloudflare v0.1.0
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -trimpath \
+            -buildvcs=false \
+            -o bin/amd64/plugins/openbao-plugin-secrets-cloudflare \
+            ./plugins/cloudflare
+          chmod 0555 bin/amd64/plugins/openbao-plugin-secrets-cloudflare
+          sha256sum bin/amd64/plugins/openbao-plugin-secrets-cloudflare
 
       - name: Bundle verified openbao-plugin-kms-aws v0.1.1
         run: |
