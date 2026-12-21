@@ -45,6 +45,62 @@ function formatTtl(seconds) {
   return `${secs}s`;
 }
 
+function formatPermissionMap(perms) {
+  if (!perms) {
+    return null;
+  }
+  if (typeof perms === 'string') {
+    const trimmed = perms.trim();
+    return trimmed || null;
+  }
+  if (typeof perms === 'object' && !Array.isArray(perms)) {
+    const entries = Object.entries(perms)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`);
+    return entries.length > 0 ? entries.join(', ') : null;
+  }
+  return null;
+}
+
+function formatStringList(val) {
+  if (!val) {
+    return null;
+  }
+  if (Array.isArray(val)) {
+    const items = val.map((x) => String(x).trim()).filter(Boolean);
+    return items.length > 0 ? items.join(', ') : null;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    return trimmed || null;
+  }
+  return null;
+}
+
+function formatGithubScope(reqPath, reqData) {
+  if (!reqPath || !/^github[\w-]*\/token(\/|$)/.test(reqPath)) {
+    return null;
+  }
+  const data = reqData && typeof reqData === 'object' ? reqData : {};
+  const isPresetPath = /^github[\w-]*\/token\/[^/]+/.test(reqPath);
+  const repositories = formatStringList(data.repositories);
+  const repositoryIds = formatStringList(data.repository_ids);
+  const permissions = formatPermissionMap(data.permissions);
+  const installation =
+    data.installation_id !== undefined && data.installation_id !== null && data.installation_id !== ''
+      ? String(data.installation_id)
+      : data.org_name || null;
+  return {
+    isPresetPath,
+    repositories,
+    repositoryIds,
+    permissions,
+    installation,
+    allReposWarning: !isPresetPath && !repositories && !repositoryIds,
+    allPermsWarning: !isPresetPath && !permissions,
+  };
+}
+
 function extractErrorMessage(err, fallback) {
   if (err && err.errors && err.errors.length > 0) {
     return err.errors.join('; ');
@@ -93,12 +149,17 @@ export default class VaultClusterApprovalsController extends Controller {
       const auths = Array.isArray(req.authorizations) ? req.authorizations : [];
       const approverNames = auths.map((a) => a.entity_name || a.entity_id).join(', ');
       const status = req.status || 'pending';
+      const reqPath = req.request_path || '';
+      const githubScope = formatGithubScope(reqPath, req.request_data);
+      const isEmergencyGithub = reqPath.startsWith('github-emergency/');
       return {
         ...req,
         operationUpper: (req.request_operation || 'request').toUpperCase(),
         requesterLabel: formatRequester(req.request_entity),
         ttlDisplay: formatTtl(req.ttl),
         approverNames,
+        githubScope,
+        isEmergencyGithub,
         isPending: status === 'pending',
         isApproved: status === 'approved',
         isDenied: status === 'denied',
