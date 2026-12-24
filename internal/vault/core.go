@@ -307,6 +307,9 @@ type Core struct {
 	recoveryRotationConfig *SealConfig
 	rotationLock           sync.RWMutex
 
+	controlGroupAPNSMu sync.Mutex
+	controlGroupAPNS   *controlGroupAPNSNotifier
+
 	// mounts is loaded after unseal since it is a protected
 	// configuration
 	mounts *routing.MountTable

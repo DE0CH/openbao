@@ -37,7 +37,24 @@ export default Route.extend({
     const { namespaceQueryParam: namespace } = this.paramsFor('vault.cluster');
     const queryString = window.location.search;
     const payload = getParamsForCallback({ path, code, state, namespace }, queryString);
-    window.opener.postMessage(payload, window.origin);
+    if (window.opener) {
+      window.opener.postMessage(payload, window.origin);
+    } else {
+      const params = new URLSearchParams();
+      if (payload.path) {
+        params.set('path', payload.path);
+      }
+      if (payload.code) {
+        params.set('code', payload.code);
+      }
+      if (payload.state) {
+        params.set('state', payload.state);
+      }
+      if (payload.namespace) {
+        params.set('namespace', payload.namespace);
+      }
+      window.location.replace(`dev.de0ch.openbao://oidc-callback?${params.toString()}`);
+    }
   },
   setupController(controller) {
     this._super(...arguments);
