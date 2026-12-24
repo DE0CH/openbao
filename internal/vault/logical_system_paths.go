@@ -4392,6 +4392,69 @@ func (b *SystemBackend) wrappingPaths() []*framework.Path {
 			HelpSynopsis:    strings.TrimSpace(controlGroupRequestsHelp),
 			HelpDescription: strings.TrimSpace(controlGroupRequestsHelp),
 		},
+
+		{
+			Pattern: "control-group/devices/?$",
+
+			DisplayAttrs: &framework.DisplayAttributes{
+				OperationVerb: "manage",
+			},
+
+			Fields: map[string]*framework.FieldSchema{
+				"device_token": {
+					Type:        framework.TypeString,
+					Description: "Hex-encoded iOS APNs device token",
+				},
+				"device_id": {
+					Type:        framework.TypeString,
+					Description: "Opaque device identifier returned on registration (for deletion)",
+				},
+				"environment": {
+					Type:        framework.TypeString,
+					Description: "APNs environment: production (default) or sandbox",
+				},
+				"device_name": {
+					Type:        framework.TypeString,
+					Description: "Optional human-readable device label",
+				},
+			},
+
+			Operations: map[logical.Operation]framework.OperationHandler{
+				logical.ReadOperation: &framework.PathOperation{
+					Callback: b.Core.handleControlGroupDevicesRead,
+					Responses: map[int][]framework.Response{
+						http.StatusOK: {{
+							Description: "OK",
+							Fields:      controlGroupDevicesResponseSchema,
+							SchemaName:  "ControlGroupDevicesResponse",
+						}},
+					},
+				},
+				logical.UpdateOperation: &framework.PathOperation{
+					Callback: b.Core.handleControlGroupDevicesWrite,
+					Responses: map[int][]framework.Response{
+						http.StatusOK: {{
+							Description: "OK",
+							Fields:      controlGroupDevicesResponseSchema,
+							SchemaName:  "ControlGroupDevicesResponse",
+						}},
+					},
+				},
+				logical.DeleteOperation: &framework.PathOperation{
+					Callback: b.Core.handleControlGroupDevicesDelete,
+					Responses: map[int][]framework.Response{
+						http.StatusOK: {{
+							Description: "OK",
+							Fields:      controlGroupDevicesResponseSchema,
+							SchemaName:  "ControlGroupDevicesResponse",
+						}},
+					},
+				},
+			},
+
+			HelpSynopsis:    strings.TrimSpace(controlGroupDevicesHelp),
+			HelpDescription: strings.TrimSpace(controlGroupDevicesHelp),
+		},
 	}
 }
 

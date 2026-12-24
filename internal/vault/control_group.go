@@ -812,6 +812,10 @@ func (c *Core) handleControlGroupAuthorize(ctx context.Context, req *logical.Req
 		return lookupResponse, nil
 	}
 
+	if ns, nsErr := namespace.FromContext(ctx); nsErr == nil {
+		c.notifyControlGroupResolvedByTokenID(ctx, ns, aEntry.TokenID, accessor, "authorized")
+	}
+
 	// Only return the "approved" information
 	resp := logical.Response{
 		Data: map[string]any{
@@ -853,6 +857,8 @@ func (c *Core) handleControlGroupDeny(ctx context.Context, req *logical.Request,
 	if err != nil {
 		return nil, err
 	}
+
+	c.notifyControlGroupResolvedByTokenID(ctx, ns, aEntry.TokenID, accessor, "denied")
 
 	return &logical.Response{
 		Data: map[string]any{

@@ -1003,6 +1003,16 @@ func (c *Core) handleCancelableRequest(ctx context.Context, req *logical.Request
 							if err := c.deleteControlGroupIndex(nsActiveCtx, deferredReqNS, tokenEntry.Accessor); err != nil {
 								c.logger.Warn("error removing unwrapped control group index entry", "error", err)
 							}
+							if cg, cgErr := c.getControlGroupFromTokenEntry(nsActiveCtx, tokenEntry); cgErr == nil && cg != nil {
+								var reqEntityID string
+								if origEntity, eErr := c.getEntityFromTokenEntry(nsActiveCtx, tokenEntry); eErr == nil && origEntity != nil {
+									reqEntityID = origEntity.ID
+								}
+								c.notifyControlGroupAPNS(deferredReqNS, cg, reqEntityID, controlGroupPushEvent{
+									Event:    "unwrapped",
+									Accessor: tokenEntry.Accessor,
+								})
+							}
 							leaseID, err := c.expiration.CreateOrFetchRevocationLeaseByToken(nsActiveCtx, tokenEntry)
 							if err == nil {
 								err = c.expiration.LazyRevoke(nsActiveCtx, leaseID)
@@ -1245,6 +1255,14 @@ func (c *Core) handleCancelableRequest(ctx context.Context, req *logical.Request
 					if idxErr := c.putControlGroupIndex(ctx, idxNS, resp.WrapInfo.Accessor); idxErr != nil {
 						c.logger.Warn("failed to index control group request", "error", idxErr)
 					}
+					c.notifyControlGroupCreated(
+						idxNS,
+						resp.WrapInfo.Accessor,
+						auth.PolicyResults.ControlGroup,
+						extraData,
+						resp.WrapInfo.CreationTime,
+						resp.WrapInfo.TTL,
+					)
 				}
 			}
 			wrappingResp := &logical.Response{
